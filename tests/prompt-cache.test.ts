@@ -65,6 +65,10 @@ test("SessionPrompt refreshes only when explicitly requested", () => {
   const first = session.snapshot();
   expect(session.snapshot()).toBe(first);
   expect(generations).toBe(1);
+  session.updateTools([{ name: "mcp_new", description: "New tool" }]);
+  expect(session.snapshot().text).toContain("mcp_new");
+  expect(session.snapshot().repoMap).toBe(first.repoMap);
+  expect(generations).toBe(1);
   session.refresh();
   expect(generations).toBe(2);
   expect(session.snapshot()).not.toBe(first);

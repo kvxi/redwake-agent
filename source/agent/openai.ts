@@ -5,7 +5,6 @@ import type {
   ResponseInputItem,
 } from "openai/resources/responses/responses";
 import { MAX_TOKENS, MODEL } from "../config.ts";
-import { toOpenAITools } from "../tools/registry.ts";
 import {
   AgentBase,
   type AgentBaseOptions,
@@ -27,7 +26,7 @@ export class OpenAIAgent extends AgentBase<
 > {
   private readonly client: OpenAI;
   private readonly model: string;
-  private readonly openAITools = toOpenAITools();
+  private readonly openAITools = this.registry.toOpenAITools();
   private readonly input: ResponseInput;
 
   constructor(options: OpenAIAgentOptions = {}) {

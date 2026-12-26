@@ -2,6 +2,8 @@ import { describe, expect, mock, test } from "bun:test";
 import type { Provider } from "../source/config.ts";
 import type { Conversation } from "../source/agent/conversation.ts";
 import { runRepl } from "../source/main.ts";
+import { CodexHttpError } from "../source/codex/transport.ts";
+import { NoUsableCodexCredentialError } from "../source/auth/credential-manager.ts";
 import { NEW_SESSION } from "../source/session/sessions-ui.ts";
 
 function fakeIO(inputs: Array<string | null>) {
@@ -39,6 +41,33 @@ function fakeRuntime(agents: Partial<Record<Provider, Conversation>>) {
 
 
 describe("runRepl slash commands", () => {
+  test("keeps the prompt open after a Codex 429 so the provider can be switched", async () => {
+    const codex = { runTurn: mock(async () => { throw new CodexHttpError(429, "Codex request failed (429): Usage limit reached"); }) };
+    const openai = { runTurn: mock(async () => {}) };
+    const { io, writes } = fakeIO(["hello", "/model openai", "continue", ""]);
+    await runRepl({
+      provider: "openai-codex",
+      createAgent: (selection) => (typeof selection === "string" ? selection : selection.provider) === "openai-codex" ? codex : openai,
+      modelFor: (provider) => provider === "openai-codex" ? "codex-test" : "openai-test",
+      getApiKey: () => "test-api-key",
+      discoverApiModels: async () => [{ provider: "openai", id: "openai-test", displayName: "OpenAI Test" }],
+    }, { ...io, readLine: mock(async (request) => {
+      if (request.label.startsWith("Model [")) return "";
+      return io.readLine(request);
+    }) });
+    expect(codex.runTurn).toHaveBeenCalledTimes(1);
+    expect(openai.runTurn).toHaveBeenCalledWith("continue");
+    expect(writes.join(" ")).toContain("Codex request failed (429): Usage limit reached");
+  });
+
+  test("keeps the prompt open when all Codex credentials are temporarily blocked", async () => {
+    const codex = { runTurn: mock(async () => { throw new NoUsableCodexCredentialError("Codex is temporarily rate-limited (HTTP 429). Retry after later."); }) };
+    const { io, writes } = fakeIO(["hello", "/status", ""]);
+    await runRepl({ provider: "openai-codex", createAgent: () => codex, modelFor: () => "codex-test" }, io);
+    expect(codex.runTurn).toHaveBeenCalledTimes(1);
+    expect(writes.join(" ")).toContain("Retry after later");
+    expect(writes.join(" ")).toContain("Active model: codex-test");
+  });
   test("onboards a fresh install by selecting a provider and requesting its API key", async () => {
     const openai = { runTurn: mock(async (_message: string) => {}) };
     const createAgent = mock(() => openai);
@@ -291,7 +320,7 @@ describe("runRepl slash commands", () => {
 
     expect(agent.runTurn).not.toHaveBeenCalled();
     expect(writes).toEqual([
-      "Unknown command: /help. Available commands: /model, /api, /tree, /sessions, /login, /logout, /status\n",
+      "Unknown command: /help. Available commands: /model, /api, /tree, /sessions, /login, /logout, /status, /mcp\n",
     ]);
   });
 
@@ -481,4 +510,18 @@ describe("onboarding recovery", () => {
       expect(runtime.createAgent).not.toHaveBeenCalled();
     });
   }
+});
+
+test("MCP commands stay local and revision changes rebuild before next turn", async () => {
+  const turns: string[] = [];
+  let revision = 0;
+  const createAgent = mock(() => ({ runTurn: async (text: string) => { turns.push(text); } }));
+  const { io } = fakeIO(["/mcp status", "/mcp disconnect Test", "hello", ""]);
+  await runRepl({
+    provider: "anthropic", modelFor: () => "test", createAgent,
+    toolRevision: () => revision,
+    mcpCommand: async (input, emit) => { emit("status"); if (input.includes("disconnect")) revision++; },
+  }, io);
+  expect(turns).toEqual(["hello"]);
+  expect(createAgent).toHaveBeenCalledTimes(2);
 });

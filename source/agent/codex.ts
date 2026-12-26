@@ -1,6 +1,5 @@
 import type { ResponseInput } from "openai/resources/responses/responses";
 import { modelFor } from "../config.ts";
-import { toOpenAITools } from "../tools/registry.ts";
 import { CodexTransport } from "../codex/transport.ts";
 import type { CodexFunctionOutput, CodexRequest, CodexTurnResponse } from "../codex/wire.ts";
 import { AgentBase, type AgentBaseOptions, type NormalizedToolCall } from "./base.ts";
@@ -15,7 +14,7 @@ export interface CodexAgentOptions extends AgentBaseOptions {
 export class CodexAgent extends AgentBase<CodexTurnResponse, CodexFunctionOutput> {
   private readonly model: string;
   private readonly input: ResponseInput;
-  private readonly tools = toOpenAITools();
+  private readonly tools = this.registry.toOpenAITools();
 
   constructor(private readonly options: CodexAgentOptions) {
     super(options);

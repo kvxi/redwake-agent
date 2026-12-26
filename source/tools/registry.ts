@@ -19,57 +19,62 @@ export const tools: readonly AnyTool[] = [
   fetchTool,
 ];
 
-const toolsByName: Record<string, AnyTool> = Object.fromEntries(
-  tools.map((tool) => [tool.name, tool]),
-);
-
-/** Anthropic tool schemas derived from each tool's Zod schema (single source of truth). */
-export function toAnthropicTools(): AnthropicTool[] {
-  return tools.map((tool) => {
-    const jsonSchema = zodToJsonSchema(tool.schema, {
-      $refStrategy: "none",
-    }) as Record<string, unknown>;
-    delete jsonSchema.$schema;
-    return {
-      name: tool.name,
-      description: tool.description,
-      input_schema: jsonSchema as AnthropicTool.InputSchema,
-    };
-  });
+/** Provider-neutral tools; external schemas need not be converted to Zod. */
+export interface RuntimeTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  execute(input: unknown, ctx: ToolContext, signal?: AbortSignal): Promise<unknown> | unknown;
 }
 
-/** OpenAI Responses function tools derived from each Zod schema. */
-export function toOpenAITools(): OpenAIFunctionTool[] {
-  return tools.map((tool) => {
-    const parameters = zodToJsonSchema(tool.schema, {
-      $refStrategy: "none",
-    }) as Record<string, unknown>;
-    delete parameters.$schema;
-    return {
-      type: "function",
-      name: tool.name,
-      description: tool.description,
-      parameters,
-      // Existing schemas expose optional/defaulted fields, which strict mode
-      // rejects. runTool remains the authoritative input validator.
-      strict: false,
-    };
-  });
-}
+export class ToolRegistry {
+  readonly tools: readonly RuntimeTool[];
+  private readonly byName: Map<string, RuntimeTool>;
 
-/** Validate raw model input against the tool's schema, then run the handler. */
-export function runTool(
-  name: string,
-  rawInput: unknown,
-  ctx: ToolContext,
-): Promise<unknown> | unknown {
-  const tool = toolsByName[name];
-  if (!tool) {
-    throw new ToolError(`Unknown tool name: ${name}`);
+  constructor(external: readonly RuntimeTool[] = []) {
+    this.tools = [...tools.map((tool): RuntimeTool => {
+      const inputSchema = zodToJsonSchema(tool.schema, { $refStrategy: "none" }) as Record<string, unknown>;
+      delete inputSchema.$schema;
+      return {
+        name: tool.name, description: tool.description, inputSchema,
+        execute: (input, ctx) => {
+          const handler = tool.handler as (input: unknown, ctx: ToolContext) => unknown;
+          return handler(tool.schema.parse(input), ctx);
+        },
+      };
+    }), ...external];
+    this.byName = new Map();
+    for (const tool of this.tools) {
+      if (this.byName.has(tool.name)) throw new Error(`Duplicate tool: ${tool.name}`);
+      this.byName.set(tool.name, tool);
+    }
   }
-  const handler = tool.handler as (
-    input: unknown,
-    ctx: ToolContext,
-  ) => Promise<unknown> | unknown;
-  return handler(tool.schema.parse(rawInput), ctx);
+
+  run(name: string, input: unknown, ctx: ToolContext, signal?: AbortSignal): unknown | Promise<unknown> {
+    signal?.throwIfAborted();
+    const tool = this.byName.get(name);
+    if (!tool) throw new ToolError(`Unknown tool name: ${name}`);
+    return tool.execute(input, ctx, signal);
+  }
+
+  toAnthropicTools(): AnthropicTool[] {
+    return this.tools.map((tool) => ({
+      name: tool.name, description: tool.description,
+      input_schema: tool.inputSchema as AnthropicTool.InputSchema,
+    }));
+  }
+
+  toOpenAITools(): OpenAIFunctionTool[] {
+    return this.tools.map((tool) => ({
+      type: "function", name: tool.name, description: tool.description,
+      parameters: tool.inputSchema, strict: false,
+    }));
+  }
+}
+
+export const defaultRegistry = new ToolRegistry();
+export function toAnthropicTools(): AnthropicTool[] { return defaultRegistry.toAnthropicTools(); }
+export function toOpenAITools(): OpenAIFunctionTool[] { return defaultRegistry.toOpenAITools(); }
+export function runTool(name: string, input: unknown, ctx: ToolContext): unknown | Promise<unknown> {
+  return defaultRegistry.run(name, input, ctx);
 }

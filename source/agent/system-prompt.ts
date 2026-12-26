@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tools } from "../tools/registry.ts";
 
 export interface BuildSystemPromptOptions {
+  availableTools?: readonly { name: string; description: string }[];
   customPrompt?: string;
   promptGuidelines?: string[];
   appendSystemPrompt?: string;
@@ -60,7 +61,7 @@ export function buildSystemPrompt(options: BuildSystemPromptOptions): string {
   const contextIntroduction = agentsContext === undefined
     ? "Project-specific instructions and guidelines:"
     : "Project-specific instructions and guidelines follow. The project_instructions block with path=\"AGENTS.md\" contains the AGENTS.md file from the project root:";
-  const toolDescriptions = tools
+  const toolDescriptions = (options.availableTools ?? tools)
     .map((tool) => `- ${tool.name}: ${tool.description}`)
     .join("\n");
 

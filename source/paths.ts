@@ -28,6 +28,7 @@ export function statePaths(env: NodeJS.ProcessEnv = process.env, home = homedir(
 
 const defaults = statePaths();
 export const STATE_ROOT = defaults.stateRoot;
+export const MCP_CONFIG_PATH = join(STATE_ROOT, "mcp.json");
 export const AUTH_DB_PATH = defaults.authDbPath;
 export const SESSIONS_ROOT = defaults.sessionsRoot;
 export const INSTALLATION_ID_PATH = defaults.installationIdPath;

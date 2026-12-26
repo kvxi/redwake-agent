@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import {
   AgentBase,
   type NormalizedToolCall,
+  type AgentBaseOptions,
 } from "../source/agent/base.ts";
 import type { AgentProgressEvent } from "../source/agent/progress.ts";
+import { ToolRegistry } from "../source/tools/registry.ts";
+import { adaptTool } from "../source/mcp/tools.ts";
 import { ConversationState } from "../source/session/conversation-state.ts";
 
 interface FakeResponse {
@@ -23,8 +26,8 @@ class FakeAgent extends AgentBase<FakeResponse, FakeToolResult> {
   readonly submittedResults: FakeToolResult[][] = [];
   private readonly responses: FakeResponse[];
 
-  constructor(responses: FakeResponse[], print: (text: string) => void) {
-    super({ print });
+  constructor(responses: FakeResponse[], print: (text: string) => void, options: AgentBaseOptions = {}) {
+    super({ ...options, print });
     this.responses = responses;
   }
 
@@ -196,4 +199,20 @@ describe("AgentBase", () => {
     await expect(agent.runTurn("fail", new AbortController().signal)).rejects.toThrow("provider failed");
     expect(conversation.events).toEqual([{ type: "user", content: "fail" }]);
   });
+});
+
+
+test("external MCP failures reach canonical history and provider results as errors", async () => {
+  const external = adaptTool("test", { name: "read", inputSchema: { type: "object" } }, async () => ({
+    isError: true, content: [{ type: "text", text: "Studio unavailable" }],
+  }));
+  const conversation = new ConversationState();
+  const agent = new FakeAgent([
+    { text: "", calls: [{ id: "mcp-call", name: external.name, input: {} }] },
+    { text: "done", calls: [] },
+  ], () => {}, { registry: new ToolRegistry([external]), conversation });
+  await agent.runTurn("inspect");
+  expect(agent.submittedResults[0]?.[0]?.isError).toBe(true);
+  expect(agent.submittedResults[0]?.[0]?.content).toContain("Studio unavailable");
+  expect(conversation.events).toContainEqual(expect.objectContaining({ type: "tool_result", isError: true }));
 });

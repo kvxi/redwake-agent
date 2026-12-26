@@ -226,7 +226,14 @@ export class OpenAICodexOAuth {
     const claims = decodeJwtClaims(id ?? access);
     const accountId = claim(claims, "chatgpt_account_id", "account_id");
     if (!accountId) throw new Error("OAuth token has no ChatGPT workspace ID");
-    const expiresAt = typeof claims.exp === "number" ? claims.exp * 1000 : this.now() + Number(data.expires_in ?? 3600) * 1000;
+    // ID tokens may outlive the bearer token used by Codex. Prefer the access
+    // token's expiry, falling back to the grant lifetime for opaque tokens.
+    let accessExpiry: number | undefined;
+    try {
+      const exp = decodeJwtClaims(access).exp;
+      if (typeof exp === "number" && Number.isFinite(exp)) accessExpiry = exp;
+    } catch { /* opaque access token */ }
+    const expiresAt = typeof accessExpiry === "number" ? accessExpiry * 1000 : this.now() + Number(data.expires_in ?? 3600) * 1000;
     return { accessToken: access, refreshToken: typeof data.refresh_token === "string" ? data.refresh_token : undefined, idToken: id, expiresAt, accountId, email: claim(claims, "email")?.toLowerCase(), planType: claim(claims, "chatgpt_plan_type", "plan_type"), residency: claim(claims, "data_residency", "compute_residency") };
   }
 }

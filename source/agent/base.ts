@@ -1,13 +1,14 @@
 import { ConversationState } from "../session/conversation-state.ts";
 import type { SessionStore } from "../session/store.ts";
 import { createToolContext, type ToolContext } from "../tools/context.ts";
-import { runTool } from "../tools/registry.ts";
+import { defaultRegistry, type ToolRegistry } from "../tools/registry.ts";
 import type { Conversation } from "./conversation.ts";
 import type { AgentProgressEvent, AgentProgressHandler } from "./progress.ts";
 import type { BuiltSystemPrompt } from "./system-prompt.ts";
 
 export interface AgentBaseOptions {
   ctx?: ToolContext;
+  registry?: ToolRegistry;
   /** Resolved invocation workspace used by tools and prompt identity. */
   workspaceRoot?: string;
   print?: (text: string) => void;
@@ -31,6 +32,7 @@ export interface NormalizedToolCall {
 
 /** Provider-independent lifecycle; subclasses own only active wire protocol. */
 export abstract class AgentBase<Response, ToolResult> implements Conversation {
+  protected readonly registry: ToolRegistry;
   protected readonly ctx: ToolContext;
   protected readonly conversation: ConversationState;
   protected readonly workspaceRoot: string;
@@ -40,6 +42,7 @@ export abstract class AgentBase<Response, ToolResult> implements Conversation {
   private requestStreamedText = false;
 
   protected constructor(options: AgentBaseOptions = {}) {
+    this.registry = options.registry ?? defaultRegistry;
     this.ctx = options.ctx ?? createToolContext({ workspaceRoot: options.workspaceRoot });
     this.workspaceRoot = options.workspaceRoot ?? process.cwd();
     this.systemPrompt = options.systemPrompt;
@@ -101,7 +104,7 @@ export abstract class AgentBase<Response, ToolResult> implements Conversation {
       let isError = false;
       try {
         if (inputError) throw new Error(inputError);
-        const output = await runTool(call.name, input, this.ctx);
+        const output = await this.registry.run(call.name, input, this.ctx, signal);
         content = JSON.stringify(output);
       } catch (error) {
         isError = true;

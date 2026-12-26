@@ -70,6 +70,30 @@ describe("OpenAICodexOAuth", () => {
     ]);
   });
 
+  test("uses access token expiration even when the ID token expires later", async () => {
+    const jwt = (claims: Record<string, unknown>) => `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x`;
+    const oauth = new OpenAICodexOAuth({
+      now: () => 1_000_000,
+      fetch: (async () => Response.json({
+        access_token: jwt({ exp: 2000 }),
+        id_token: jwt({ chatgpt_account_id: "workspace", exp: 9000 }),
+        refresh_token: "rotated",
+      })) as unknown as typeof fetch,
+    });
+    const token = await oauth.refresh("previous");
+    expect(token.accountId).toBe("workspace");
+    expect(token.expiresAt).toBe(2_000_000);
+  });
+
+  test("uses expires_in when the access token is opaque", async () => {
+    const id = `x.${Buffer.from(JSON.stringify({ chatgpt_account_id: "workspace", exp: 9000 })).toString("base64url")}.x`;
+    const oauth = new OpenAICodexOAuth({
+      now: () => 1_000_000,
+      fetch: (async () => Response.json({ access_token: "opaque", id_token: id, expires_in: 120 })) as unknown as typeof fetch,
+    });
+    expect((await oauth.refresh("previous")).expiresAt).toBe(1_120_000);
+  });
+
   test("reports opener failure immediately instead of waiting for callback timeout", async () => {
     const oauth = new OpenAICodexOAuth({ isHeadless: () => false, openBrowser: async () => { throw new Error("not installed"); } });
     await expect(oauth.loginBrowser(() => {}, 30_000)).rejects.toThrow("Run /login openai-codex --device");

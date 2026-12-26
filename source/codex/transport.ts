@@ -1,5 +1,5 @@
 import type { CredentialLease } from "../auth/types.ts";
-import { CredentialManager } from "../auth/credential-manager.ts";
+import { CredentialManager, NoUsableCodexCredentialError } from "../auth/credential-manager.ts";
 import { CODEX_RESPONSES_URL, codexHeaders } from "./constants.ts";
 import { decodeSSE } from "./sse.ts";
 import { installationId } from "./installation.ts";
@@ -63,19 +63,28 @@ export class CodexTransport {
       if (response.status === 401 && !refreshed) {
         refreshed = true;
         callbacks.onStatus?.("Refreshing Codex authentication…");
-        await this.options.credentials.refresh(auth.accountId, true);
+        await this.options.credentials.refresh(auth.accountId, true, auth.accessToken);
         auth = await this.options.credentials.lease(request.model);
         continue;
       }
       if (response.status === 429) {
         const retry = this.retryAfter(response);
-        this.options.credentials.recordBlocked(auth.accountId, 429, Date.now() + (retry ?? 60_000));
+        this.options.credentials.recordBlocked(auth.accountId, 429, Date.now() + (retry !== undefined && retry > 0 ? retry : 60_000));
         if (!rotated) {
           rotated = true;
-          callbacks.onStatus?.("Trying another Codex account…");
           this.options.credentials.invalidateAffinity();
-          auth = await this.options.credentials.lease(request.model);
-          continue;
+          try {
+            const next = await this.options.credentials.lease(request.model);
+            if (next.accountId !== auth.accountId) {
+              callbacks.onStatus?.("Trying another Codex account…");
+              auth = next;
+              continue;
+            }
+          } catch (error) {
+            // All accounts are blocked: retain the actual backend error, not a
+            // misleading "sign in" error generated while looking for a backup.
+            if (!(error instanceof NoUsableCodexCredentialError)) throw error;
+          }
         }
       }
       if (response.status >= 500 && transientAttempts++ < 2) {

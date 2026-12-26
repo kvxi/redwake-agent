@@ -25,12 +25,18 @@ export class SessionPrompt {
     const result = this.generator({ workspaceRoot: this.workspaceRoot, maxTokens: this.options.maxTokens });
     this.current = buildSystemPromptParts({
       cwd: this.workspaceRoot,
+      availableTools: this.options.availableTools,
       customPrompt: this.options.customPrompt,
       promptGuidelines: this.options.promptGuidelines,
       appendSystemPrompt: this.options.appendSystemPrompt,
       contextFiles: this.options.contextFiles,
       repoMap: result.text,
     });
+  }
+
+  updateTools(availableTools: NonNullable<BuildSystemPromptOptions["availableTools"]>): void {
+    this.options.availableTools = availableTools;
+    this.current = buildSystemPromptParts({ ...this.options, cwd: this.workspaceRoot, repoMap: this.current.repoMap });
   }
 
   snapshot(): BuiltSystemPrompt {

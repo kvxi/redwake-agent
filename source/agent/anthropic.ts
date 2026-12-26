@@ -5,7 +5,6 @@ import type {
   ToolResultBlockParam,
 } from "@anthropic-ai/sdk/resources/messages";
 import { MAX_TOKENS, MODEL } from "../config.ts";
-import { toAnthropicTools } from "../tools/registry.ts";
 import {
   AgentBase,
   type AgentBaseOptions,
@@ -30,7 +29,7 @@ export function textFromMessage(message: Message): string {
 export class AnthropicAgent extends AgentBase<Message, ToolResultBlockParam> {
   private readonly client: Anthropic;
   private readonly model: string;
-  private readonly anthropicTools = toAnthropicTools();
+  private readonly anthropicTools = this.registry.toAnthropicTools();
   private readonly messages: MessageParam[];
 
   constructor(options: AnthropicAgentOptions = {}) {
