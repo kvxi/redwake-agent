@@ -320,7 +320,7 @@ describe("runRepl slash commands", () => {
 
     expect(agent.runTurn).not.toHaveBeenCalled();
     expect(writes).toEqual([
-      "Unknown command: /help. Available commands: /model, /api, /tree, /sessions, /login, /logout, /status, /mcp\n",
+      "Unknown command: /help. Available commands: /model, /api, /tree, /sessions, /login, /logout, /status, /mcp, /desktop\n",
     ]);
   });
 
@@ -524,4 +524,25 @@ test("MCP commands stay local and revision changes rebuild before next turn", as
   }, io);
   expect(turns).toEqual(["hello"]);
   expect(createAgent).toHaveBeenCalledTimes(2);
+});
+
+test("desktop commands toggle runtime state locally and rebuild the next agent", async () => {
+  let enabled = false;
+  const built: boolean[] = [];
+  const turns: string[] = [];
+  const { io, writes } = fakeIO(["/desktop", "/desktop on", "inspect", "/desktop off", "code", "/desktop invalid", ""]);
+  await runRepl({
+    provider: "anthropic", modelFor: () => "test",
+    desktopMode: { enabled: () => enabled, setEnabled: (value) => { enabled = value; } },
+    createAgent: () => {
+      built.push(enabled);
+      return { runTurn: async (message) => { turns.push(message); } };
+    },
+  }, io);
+  expect(built).toEqual([false, true, false]);
+  expect(turns).toEqual(["inspect", "code"]);
+  expect(writes.join(" ")).toContain("Desktop mode: on");
+  expect(writes.join(" ")).toContain("Desktop mode: off");
+  expect(writes.join(" ")).toContain("Usage: /desktop on | off | status");
+  expect(enabled).toBe(false);
 });

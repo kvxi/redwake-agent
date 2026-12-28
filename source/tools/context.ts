@@ -14,6 +14,8 @@ export type FetchFn = (
 export interface ToolContext {
   /** Resolved invocation workspace for all relative tool paths and commands. */
   workspaceRoot: string;
+  /** Explicit runtime opt-in; never restored from conversation history. */
+  desktopEnabled?: boolean;
   /** Absolute paths that have been read (or written) this session. */
   readPaths: Set<string>;
   /** Injectable fetch implementation, for testability. Defaults to global fetch. */
@@ -27,6 +29,7 @@ export function createToolContext(
 ): ToolContext {
   return {
     workspaceRoot: overrides.workspaceRoot ?? process.cwd(),
+    desktopEnabled: overrides.desktopEnabled === true,
     readPaths: overrides.readPaths ?? new Set<string>(),
     fetch: overrides.fetch ?? globalThis.fetch,
     env: overrides.env ?? ((key) => process.env[key]),
@@ -49,7 +52,7 @@ export interface Tool<S extends ZodType = ZodType> {
   name: string;
   description: string;
   schema: S;
-  handler: (input: z.infer<S>, ctx: ToolContext) => Promise<unknown> | unknown;
+  handler: (input: z.infer<S>, ctx: ToolContext, signal?: AbortSignal) => Promise<unknown> | unknown;
 }
 
 /**
@@ -61,7 +64,7 @@ export interface AnyTool {
   name: string;
   description: string;
   schema: ZodType;
-  handler: (input: never, ctx: ToolContext) => Promise<unknown> | unknown;
+  handler: (input: never, ctx: ToolContext, signal?: AbortSignal) => Promise<unknown> | unknown;
 }
 
 /** Helper to define a tool with full type inference on the handler input. */

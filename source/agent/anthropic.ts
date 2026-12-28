@@ -1,3 +1,4 @@
+import type { ImageContent } from "../tools/result.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import type {
   Message,
@@ -99,14 +100,21 @@ export class AnthropicAgent extends AgentBase<Message, ToolResultBlockParam> {
     call: NormalizedToolCall,
     content: string,
     isError: boolean,
+    images: readonly ImageContent[] = [],
   ): ToolResultBlockParam {
     return {
       type: "tool_result",
       tool_use_id: call.id,
-      content,
+      content: images.length ? [
+        { type: "text", text: content },
+        ...images.map((image): Anthropic.ImageBlockParam => ({ type: "image", source: { type: "base64", media_type: "image/png", data: image.data.toString("base64") } })),
+      ] : content,
       is_error: isError,
     };
   }
+
+  protected acceptsImages(): boolean { return this.imageInput; }
+  protected stripToolResultImages(result: ToolResultBlockParam, metadata: string): void { result.content = metadata; }
 
   protected appendToolResults(results: ToolResultBlockParam[]): void {
     this.messages.push({ role: "user", content: results });

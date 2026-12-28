@@ -1,3 +1,4 @@
+import type { ImageContent } from "../tools/result.ts";
 import OpenAI from "openai";
 import type {
   Response,
@@ -114,13 +115,20 @@ export class OpenAIAgent extends AgentBase<
     call: NormalizedToolCall,
     content: string,
     _isError: boolean,
+    images: readonly ImageContent[] = [],
   ): ResponseInputItem.FunctionCallOutput {
     return {
       type: "function_call_output",
       call_id: call.id,
-      output: content,
+      output: images.length ? [
+        { type: "input_text", text: content },
+        ...images.map((image) => ({ type: "input_image" as const, detail: "auto" as const, image_url: `data:image/png;base64,${image.data.toString("base64")}` })),
+      ] : content,
     };
   }
+
+  protected acceptsImages(): boolean { return this.imageInput; }
+  protected stripToolResultImages(result: ResponseInputItem.FunctionCallOutput, metadata: string): void { result.output = metadata; }
 
   protected appendToolResults(
     results: ResponseInputItem.FunctionCallOutput[],

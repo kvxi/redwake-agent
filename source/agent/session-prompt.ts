@@ -39,6 +39,11 @@ export class SessionPrompt {
     this.current = buildSystemPromptParts({ ...this.options, cwd: this.workspaceRoot, repoMap: this.current.repoMap });
   }
 
+  updateGuidelines(promptGuidelines: string[]): void {
+    this.options.promptGuidelines = promptGuidelines;
+    this.current = buildSystemPromptParts({ ...this.options, cwd: this.workspaceRoot, repoMap: this.current.repoMap });
+  }
+
   snapshot(): BuiltSystemPrompt {
     return this.current;
   }

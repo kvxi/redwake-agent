@@ -35,12 +35,15 @@ jobs:
             mkdir "release/stage-$target"
             cp "$binary" "release/stage-$target/rwa"
             chmod 755 "release/stage-$target/rwa"
-            tar -C "release/stage-$target" -czf "release/rwa-$target.tar.gz" rwa
-            test "$(tar -tzf "release/rwa-$target.tar.gz")" = "rwa"
+            bun run scripts/build-desktop.ts "$arch" "release/stage-$target/rwa-desktop"
+            tar -C "release/stage-$target" -czf "release/rwa-$target.tar.gz" rwa rwa-desktop
+            test "$(tar -tzf "release/rwa-$target.tar.gz" | sort)" = "$(printf '%s\n' rwa rwa-desktop | sort)"
           done
           case "$(uname -m)" in arm64) native=arm64;; x86_64) native=x64;; *) exit 1;; esac
           test "$(release/rwa-darwin-$native --version)" = "rwa $(bun -p 'require("./package.json").version')"
           release/rwa-darwin-$native --help >/dev/null
+          release/stage-darwin-$native/rwa desktop doctor > release/desktop-doctor.json
+          bun -e 'const r = await Bun.file("release/desktop-doctor.json").json(); if (r.result?.backend !== "native-macos-v1") throw new Error("Native helper not discovered")'
       - uses: actions/upload-artifact@v4
         with:
           name: macos-archives

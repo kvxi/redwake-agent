@@ -1,5 +1,7 @@
+import { MAX_IMAGE_BYTES, PNG_SIGNATURE } from "./image.ts";
+import { ToolExecutionResult } from "./result.ts";
 import { resolve } from "node:path";
-import { readFile, stat } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
 import { z } from "zod";
 import { defineTool, ToolError } from "./context.ts";
 import { MAX_OUTPUT_CHARS, MAX_OUTPUT_LINES } from "../config.ts";
@@ -30,7 +32,7 @@ function splitLines(text: string): string[] {
 
 export const readTool = defineTool({
   name: "read",
-  description: "Read a UTF-8 text file with 1-based line numbers.",
+  description: "Read a UTF-8 text file with 1-based line numbers or a bounded PNG image. Image pixels are sent only when experimental vision is enabled on a supported transport; otherwise return metadata. Line ranges are invalid for images.",
   schema,
   handler: async ({ file_path, view_range }, ctx) => {
     const path = resolve(ctx.workspaceRoot, file_path);
@@ -43,6 +45,25 @@ export const readTool = defineTool({
       throw new ToolError(`Cannot read directory: ${file_path}`);
     }
 
+    const handle = await open(path, "r");
+    try {
+      const signature = Buffer.alloc(8);
+      await handle.read(signature, 0, 8, 0);
+      if (signature.equals(PNG_SIGNATURE)) {
+        if (view_range) throw new ToolError("view_range is not supported for images");
+        if ((await handle.stat()).size > MAX_IMAGE_BYTES) throw new ToolError("Image exceeds 4 MiB; narrow the capture scope");
+        const buffer = Buffer.alloc(MAX_IMAGE_BYTES + 1);
+        let bytes = 0;
+        while (bytes < buffer.length) {
+          const read = await handle.read(buffer, bytes, buffer.length - bytes, bytes);
+          if (!read.bytesRead) break;
+          bytes += read.bytesRead;
+        }
+        const result = ToolExecutionResult.png(buffer.subarray(0, bytes));
+        ctx.readPaths.add(path);
+        return result;
+      }
+    } finally { await handle.close(); }
     const raw = await readFile(path);
     if (raw.includes(0)) {
       throw new ToolError(`Cannot read binary file: ${file_path}`);

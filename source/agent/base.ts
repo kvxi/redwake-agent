@@ -1,3 +1,4 @@
+import { IMAGE_CONTEXT_LIMITS, persistentToolResult, takeToolImages, type ImageContent } from "../tools/result.ts";
 import { ConversationState } from "../session/conversation-state.ts";
 import type { SessionStore } from "../session/store.ts";
 import { createToolContext, type ToolContext } from "../tools/context.ts";
@@ -7,6 +8,8 @@ import type { AgentProgressEvent, AgentProgressHandler } from "./progress.ts";
 import type { BuiltSystemPrompt } from "./system-prompt.ts";
 
 export interface AgentBaseOptions {
+  /** Explicit opt-in for experimentally encoded image input; never restored from history. */
+  imageInput?: boolean;
   ctx?: ToolContext;
   registry?: ToolRegistry;
   /** Resolved invocation workspace used by tools and prompt identity. */
@@ -40,8 +43,11 @@ export abstract class AgentBase<Response, ToolResult> implements Conversation {
   private readonly print: (text: string) => void;
   private readonly progress?: AgentProgressHandler;
   private requestStreamedText = false;
+  protected readonly imageInput: boolean;
+  private readonly imageLeases: Array<{ bytes: number; pixels: number; count: number; evict(): void }> = [];
 
   protected constructor(options: AgentBaseOptions = {}) {
+    this.imageInput = options.imageInput === true;
     this.registry = options.registry ?? defaultRegistry;
     this.ctx = options.ctx ?? createToolContext({ workspaceRoot: options.workspaceRoot });
     this.workspaceRoot = options.workspaceRoot ?? process.cwd();
@@ -56,8 +62,27 @@ export abstract class AgentBase<Response, ToolResult> implements Conversation {
   protected abstract remember(response: Response): void;
   protected abstract responseText(response: Response): string;
   protected abstract toolCalls(response: Response): Iterable<NormalizedToolCall>;
-  protected abstract encodeToolResult(call: NormalizedToolCall, content: string, isError: boolean): ToolResult;
+  protected abstract encodeToolResult(call: NormalizedToolCall, content: string, isError: boolean, images?: readonly ImageContent[]): ToolResult;
   protected abstract appendToolResults(results: ToolResult[]): void;
+
+  protected acceptsImages(): boolean { return false; }
+  protected stripToolResultImages(_result: ToolResult, _metadata: string): void {}
+
+  private encodeBoundedResult(call: NormalizedToolCall, metadata: string, isError: boolean, images: ImageContent[]): ToolResult {
+    if (!images.length) return this.encodeToolResult(call, metadata, isError);
+    if (!this.acceptsImages()) return this.encodeToolResult(call, `${metadata}\n[Metadata only: image input is not enabled or supported for this transport. No pixels were sent.]`, isError);
+    const bytes = images.reduce((sum, image) => sum + image.metadata.byteCount, 0);
+    const pixels = images.reduce((sum, image) => sum + image.metadata.width * image.metadata.height, 0);
+    const count = images.length;
+    while (this.imageLeases.length && (
+      this.imageLeases.reduce((sum, lease) => sum + lease.bytes, bytes) > IMAGE_CONTEXT_LIMITS.bytes
+      || this.imageLeases.reduce((sum, lease) => sum + lease.pixels, pixels) > IMAGE_CONTEXT_LIMITS.pixels
+      || this.imageLeases.reduce((sum, lease) => sum + lease.count, count) > IMAGE_CONTEXT_LIMITS.count
+    )) this.imageLeases.shift()!.evict();
+    const encoded = this.encodeToolResult(call, metadata, isError, images);
+    this.imageLeases.push({ bytes, pixels, count, evict: () => this.stripToolResultImages(encoded, `${metadata}\n[Image payload evicted; reread if needed.]`) });
+    return encoded;
+  }
 
   /** Renderer failures are deliberately isolated from the model/tool turn. */
   protected emit(event: AgentProgressEvent): void {
@@ -101,11 +126,13 @@ export abstract class AgentBase<Response, ToolResult> implements Conversation {
       const startedAt = performance.now();
       this.emit({ type: "tool_start", callId: call.id, name: call.name, input });
       let content: string;
+      let images: ImageContent[] = [];
       let isError = false;
       try {
         if (inputError) throw new Error(inputError);
         const output = await this.registry.run(call.name, input, this.ctx, signal);
-        content = JSON.stringify(output);
+        content = persistentToolResult(output);
+        images = takeToolImages(output);
       } catch (error) {
         isError = true;
         const detail = error instanceof Error ? error.message : String(error);
@@ -120,7 +147,7 @@ export abstract class AgentBase<Response, ToolResult> implements Conversation {
         });
       }
       this.conversation.append({ type: "tool_result", callId: call.id, content, isError });
-      results.push(this.encodeToolResult(call, content, isError));
+      results.push(this.encodeBoundedResult(call, content, isError, images));
       this.throwIfAborted(signal);
     }
     return results;
@@ -163,6 +190,7 @@ export abstract class AgentBase<Response, ToolResult> implements Conversation {
       }
       throw error;
     } finally {
+      for (const lease of this.imageLeases.splice(0)) lease.evict();
       this.emit({ type: "turn_end" });
     }
   }

@@ -37,9 +37,9 @@ export class ToolRegistry {
       delete inputSchema.$schema;
       return {
         name: tool.name, description: tool.description, inputSchema,
-        execute: (input, ctx) => {
-          const handler = tool.handler as (input: unknown, ctx: ToolContext) => unknown;
-          return handler(tool.schema.parse(input), ctx);
+        execute: (input, ctx, signal) => {
+          const handler = tool.handler as (input: unknown, ctx: ToolContext, signal?: AbortSignal) => unknown;
+          return handler(tool.schema.parse(input), ctx, signal);
         },
       };
     }), ...external];
@@ -75,6 +75,6 @@ export class ToolRegistry {
 export const defaultRegistry = new ToolRegistry();
 export function toAnthropicTools(): AnthropicTool[] { return defaultRegistry.toAnthropicTools(); }
 export function toOpenAITools(): OpenAIFunctionTool[] { return defaultRegistry.toOpenAITools(); }
-export function runTool(name: string, input: unknown, ctx: ToolContext): unknown | Promise<unknown> {
-  return defaultRegistry.run(name, input, ctx);
+export function runTool(name: string, input: unknown, ctx: ToolContext, signal?: AbortSignal): unknown | Promise<unknown> {
+  return defaultRegistry.run(name, input, ctx, signal);
 }

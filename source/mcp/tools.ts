@@ -1,3 +1,5 @@
+import { ToolExecutionResult, IMAGE_CONTEXT_LIMITS } from "../tools/result.ts";
+import { MAX_IMAGE_BYTES, validatePng } from "../tools/image.ts";
 import { createHash } from "node:crypto";
 import Ajv from "ajv";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -13,16 +15,32 @@ export function toolName(server: string, name: string): string {
 }
 
 export function normalizeResult(result: CallToolResult): unknown {
-  const content = result.content.map((block) => block.type === "text"
-    ? { type: "text", text: block.text }
-    : { type: "text", text: `[Unsupported MCP content: ${block.type}; omitted]` });
+  const images: Buffer[] = [];
+  let imageBytes = 0;
+  let imagePixels = 0;
+  const content = result.content.map((block) => {
+    if (block.type === "text") return { type: "text", text: block.text };
+    if (block.type === "image" && block.mimeType === "image/png" && !result.isError) {
+      try {
+        if (block.data.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(block.data)) throw new Error();
+        const bytes = Buffer.from(block.data, "base64");
+        const metadata = validatePng(bytes);
+        if (images.length >= IMAGE_CONTEXT_LIMITS.count || imageBytes + bytes.length > IMAGE_CONTEXT_LIMITS.bytes || imagePixels + metadata.width * metadata.height > IMAGE_CONTEXT_LIMITS.pixels) throw new Error();
+        imageBytes += bytes.length;
+        imagePixels += metadata.width * metadata.height;
+        images.push(bytes);
+        return { type: "text", text: "[Validated PNG image attached separately]" };
+      } catch { return { type: "text", text: "[Invalid, unsupported, or over-budget MCP image omitted]" }; }
+    }
+    return { type: "text", text: `[Unsupported MCP content: ${block.type}; omitted]` };
+  });
   const output = { content, ...(result.structuredContent ? { structuredContent: result.structuredContent } : {}) };
   const serialized = JSON.stringify(output);
   const bounded = serialized.length > MAX_OUTPUT_CHARS
     ? { text: serialized.slice(0, MAX_OUTPUT_CHARS), truncated: true }
     : output;
   if (result.isError) throw new ToolError(JSON.stringify(bounded));
-  return bounded;
+  return images.length ? ToolExecutionResult.create(JSON.stringify(bounded).slice(0, MAX_OUTPUT_CHARS), images) : bounded;
 }
 
 export function adaptTool(server: string, tool: Tool, invoke: (input: Record<string, unknown>, signal?: AbortSignal) => Promise<CallToolResult>): RuntimeTool {
